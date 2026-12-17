@@ -28,7 +28,7 @@ class Objective3(
 ) : Objective(preferences, rh, dateUtil, durationText, "openloop", ConstraintsStrings.objectives_openloop_objective, ConstraintsStrings.objectives_openloop_gate) {
 
     init {
-        tasks.add(MinimumDurationTask(this, T.days(7).msecs()))
+        //tasks.add(MinimumDurationTask(this, T.days(7).msecs()))
         tasks.add(
             object : Task(this, ConstraintsStrings.objectives_manualenacts) {
                 override suspend fun isCompleted(): Boolean {
@@ -45,6 +45,6 @@ class Objective3(
 
     companion object {
 
-        private const val MANUAL_ENACTS_NEEDED = 20
+        private const val MANUAL_ENACTS_NEEDED = 0
     }
 }

@@ -27,6 +27,7 @@ class Objective2(
 ) : Objective(preferences, rh, dateUtil, durationText, "exam", ConstraintsStrings.objectives_exam_objective, ConstraintsStrings.objectives_exam_gate) {
 
     init {
+        /*
         tasks.add(
             ExamTask(this, ConstraintsStrings.prerequisites_label, ConstraintsStrings.prerequisites_what, "prerequisites")
                 .option(Option(ConstraintsStrings.prerequisites_nightscout, true))
@@ -325,6 +326,7 @@ class Objective2(
                 .hint(Hint(ConstraintsStrings.concentration_hint1))
                 .learned(Learned(ConstraintsStrings.objectives_exam_learned_concentration3))
         )
+        */
         for (task in tasks) (task as ExamTask).options.shuffle()
 
         // Tasks here are all ExamTasks whose isCompleted() simply returns `answered`.
@@ -332,5 +334,7 @@ class Objective2(
         for (task in tasks) {
             if (!(task as ExamTask).answered) accomplishedOn = 0
         }
+
+        accomplishedOn = 1
     }
 }

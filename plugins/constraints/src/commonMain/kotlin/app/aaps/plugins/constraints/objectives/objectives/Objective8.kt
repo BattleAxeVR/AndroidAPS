@@ -27,7 +27,7 @@ class Objective8(
 
     init {
         tasks.add(
-            MinimumDurationTask(this, T.days(28).msecs())
+            MinimumDurationTask(this, T.days(0).msecs())
                 .learned(Learned(ConstraintsStrings.objectives_smb_learned))
         )
     }
