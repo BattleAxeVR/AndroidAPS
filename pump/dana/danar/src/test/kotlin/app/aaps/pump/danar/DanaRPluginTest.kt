@@ -5,13 +5,17 @@ import android.content.Intent
 import android.content.ServiceConnection
 import app.aaps.core.data.plugin.PluginType
 import app.aaps.core.data.pump.defs.PumpType
+import app.aaps.core.interfaces.InterfacesStrings
 import app.aaps.core.interfaces.pump.BolusProgressData
 import app.aaps.core.interfaces.pump.DetailedBolusInfo
 import app.aaps.core.interfaces.pump.PumpInsulin
 import app.aaps.core.interfaces.pump.PumpRate
 import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.queue.CommandQueue
+import app.aaps.core.ui.CoreUiStrings
 import app.aaps.pump.dana.DanaPump
+import app.aaps.pump.dana.DanaStrings
+import app.aaps.pump.dana.alerts.DanaAlerts
 import app.aaps.pump.dana.database.DanaHistoryDatabase
 import app.aaps.pump.dana.keys.DanaBooleanKey
 import app.aaps.pump.dana.keys.DanaIntNonKey
@@ -29,7 +33,9 @@ import org.junit.jupiter.api.Test
 import org.mockito.Mock
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.anyVararg
 import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.inOrder
 import org.mockito.kotlin.mock
@@ -40,6 +46,7 @@ class DanaRPluginTest : TestBaseWithProfile() {
 
     @Mock lateinit var commandQueue: CommandQueue
     @Mock lateinit var pumpSync: PumpSync
+    @Mock lateinit var danaAlerts: DanaAlerts
     @Mock lateinit var danaHistoryDatabase: DanaHistoryDatabase
 
     lateinit var danaPump: DanaPump
@@ -56,11 +63,11 @@ class DanaRPluginTest : TestBaseWithProfile() {
         whenever(rh.gs(app.aaps.core.ui.R.string.itmustbepositivevalue)).thenReturn("it must be positive value")
         whenever(rh.gs(app.aaps.core.ui.R.string.limitingbasalratio)).thenReturn("Limiting max basal rate to %1\$.2f U/h because of %2\$s")
         whenever(rh.gs(app.aaps.core.ui.R.string.limitingpercentrate)).thenReturn("Limiting max percent rate to %1\$d%% because of %2\$s")
-        danaPump = DanaPump(aapsLogger, preferences, dateUtil, decimalFormatter, profileStoreProvider)
+        danaPump = DanaPump(aapsLogger, preferences, dateUtil, decimalFormatter)
         danaRPlugin = DanaRPlugin(
             aapsLogger, rh, preferences, config, commandQueue, rxBus, context, activePlugin, danaPump, dateUtil, pumpSync,
             notificationManager, danaHistoryDatabase, decimalFormatter, bolusProgressData, BolusInProgress(preferences, pumpSync, dateUtil, aapsLogger),
-            pumpEnactResultProvider
+            pumpEnactResultProvider, danaAlerts
         )
     }
 
@@ -73,8 +80,32 @@ class DanaRPluginTest : TestBaseWithProfile() {
         Assertions.assertEquals(0.8, result.cU, 0.01)
     }
 
+    /** Nothing is written (#5487), so no EffectiveProfileSwitch may be saved, and it is not a failed write either. */
+    @Test
+    fun setNewBasalProfileIsNotReportedAsWrittenWithoutTheService() {
+        val result = runBlocking { danaRPlugin.setNewBasalProfile(mock()) }
+        assertThat(result.success).isFalse()
+        assertThat(result.cancelled).isTrue()
+        assertThat(result.enacted).isFalse()
+    }
+
+    /**
+     * The pump is read first. Refused without a read, KeepAlive asked only for the profile again and never for a status
+     * read, so the pump was never read. This pump stays not initialized after the (mocked) read, so nothing is written.
+     */
+    @Test
+    fun setNewBasalProfileReadsThePumpFirstAndIsNotReportedAsWrittenWhileNotInitialized() {
+        val service = bindBolusService(connectionOk = true, delivered = 0.0)
+        assertThat(danaRPlugin.isInitialized()).isFalse()
+        val result = runBlocking { danaRPlugin.setNewBasalProfile(mock()) }
+        runBlocking { verify(service).getPumpStatus() }
+        assertThat(result.success).isFalse()
+        assertThat(result.cancelled).isTrue()
+        assertThat(result.enacted).isFalse()
+    }
+
     /** Binds a mocked service the way Android would. Its bolus() returns [connectionOk] and reports [delivered] U. */
-    private fun bindBolusService(connectionOk: Boolean, delivered: Double) {
+    private fun bindBolusService(connectionOk: Boolean, delivered: Double): DanaRExecutionService {
         whenever(preferences.observe(DanaBooleanKey.UseExtended)).thenReturn(MutableStateFlow(false))
         runBlocking { danaRPlugin.onStart() }
         val connection = argumentCaptor<ServiceConnection>()
@@ -88,6 +119,7 @@ class DanaRPluginTest : TestBaseWithProfile() {
         val binder = mock<DanaRExecutionService.LocalBinder>()
         whenever(binder.serviceInstance).thenReturn(service)
         connection.firstValue.onServiceConnected(mock<ComponentName>(), binder)
+        return service
     }
 
     @Test
@@ -127,8 +159,8 @@ class DanaRPluginTest : TestBaseWithProfile() {
      */
     @Test
     fun aBolusThePumpStoppedIsNotGiven() {
-        whenever(rh.gs(eq(app.aaps.core.interfaces.R.string.format_insulin_units), anyOrNull())).thenReturn("0.40 U")
-        whenever(rh.gs(eq(app.aaps.core.ui.R.string.pump_stopped_bolus), anyOrNull())).thenReturn("stopped by the pump")
+        doReturn("0.40 U").whenever(rh).gs(eq(InterfacesStrings.format_insulin_units), anyVararg())
+        doReturn("stopped by the pump").whenever(rh).gs(eq(CoreUiStrings.pump_stopped_bolus), anyVararg())
         danaPump.bolusStopped = true
         danaPump.bolusStoppedByPump = true
         bindBolusService(connectionOk = true, delivered = 0.4)
@@ -208,7 +240,7 @@ class DanaRPluginTest : TestBaseWithProfile() {
 
     @Test
     fun failedBolusIsNotEnacted() {
-        whenever(rh.gs(eq(app.aaps.pump.dana.R.string.boluserrorcode), anyOrNull(), anyOrNull(), anyOrNull())).thenReturn("bolus error")
+        doReturn("bolus error").whenever(rh).gs(eq(DanaStrings.boluserrorcode), anyVararg())
         bindBolusService(connectionOk = false, delivered = 0.4)
         val result = runBlocking { danaRPlugin.deliverTreatment(DetailedBolusInfo().apply { insulin = 1.0 }) }
         assertThat(result.success).isFalse()
